@@ -11,7 +11,7 @@ O XeGuC é um plugin do [Lilu](https://github.com/acidanthera/Lilu) que faz o ca
 | Escalonamento | pelo firmware GuC (escalonador 4 da Apple) em vez do host |
 | Frequência da GPU | SLPC (pelo firmware), 300-1450 MHz |
 | RC6 | pelo firmware (GuC RC6), ~90% em repouso |
-| Power gating do render | ligado (`0xA210 = 0x7FFFE`); sem ele a GT ficava em 1200 MHz |
+| Power gating de mídia | ligado (`0xA210 = 0x7FFFE`, `0xA0C4 = 0x19`): mídia, sampler de mídia e motores de vídeo; o render não é desligado (com ele, 1 falha do RCS em 30 min). Sem isso a GT ficava em 1200 MHz |
 | Metal, vídeo (Safari 4K, Chrome), repouso | funcionando |
 
 > **Aviso:** o XeGuC altera o `AppleIntelTGLGraphics` **16.0.0** (instalado pelo pacote Graphics 0.4.4 do WhateverXe) em endereços fixos. Foi testado em **uma máquina**: i5-13450HX (UHD Raptor Lake, 0xA78B), **macOS 26.7.3 (25G342)**. Cada ponto é conferido byte a byte antes, mas se não bater o driver fica no modo firmware sem um GuC utilizável, o que dá panic no boot. Tenha um pendrive de resgate. Para voltar, ponha `-disablegfxfirmware` de novo nos boot-args (o XeGuC fica desligado sozinho).
@@ -47,7 +47,7 @@ Nenhum é necessário. Interruptores:
 | `-xegucoff` | o XeGuC não inicia; ponha também `-disablegfxfirmware`, senão o driver tenta o GuC 33 da Apple e dá panic |
 | `-xeguc-noslpc` | frequência da GPU pelo driver em vez do GuC |
 | `-xeguc-nogucrc` | RC6 pelo driver em vez do GuC |
-| `-xeguc-nopg` | sem power gating do render |
+| `-xeguc-nopg` | não grava o power gating (`0xA210` fica como o driver deixou, 0 aqui) |
 | `-xeguc-ccs` | **só para depuração, não use:** mantém o motor de computação (CCS) da Apple ligado. O XeGuC só envia RCS, VCS, VECS e BCS ao GuC; o primeiro trabalho de compute no CCS dá panic ao entrar na sessão ("classe invalida"). Por padrão o CCS fica desligado: no Gen12 (Xe-LP) ele é um segundo contexto do motor de render, e RCS + CCS travam juntos |
 | `-xeguc-finwait` | espera (até 500 µs) o contexto anterior do render fechar antes de um novo envio |
 | `-xegucnochk` | sem o panic com o estado de cada peça quando o modo firmware não armou |

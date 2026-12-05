@@ -11,7 +11,7 @@ XeGuC is a [Lilu](https://github.com/acidanthera/Lilu) plugin that makes the fir
 | Scheduling | GuC firmware (Apple's scheduler 4) instead of the host scheduler |
 | GPU frequency | SLPC (by the firmware), 300-1450 MHz |
 | RC6 | by the firmware (GuC RC6), ~90% at idle |
-| Render power gating | on (`0xA210 = 0x7FFFE`); without it the GT stayed at 1200 MHz |
+| Media power gating | on (`0xA210 = 0x7FFFE`, `0xA0C4 = 0x19`): media, media sampler and video boxes; render is not gated (with it, one RCS engine failure in 30 min). Without it the GT stayed at 1200 MHz |
 | Metal, video (Safari 4K, Chrome), sleep/wake | working |
 
 > **Warning:** XeGuC patches `AppleIntelTGLGraphics` **16.0.0** (installed by the WhateverXe Graphics package 0.4.4) at fixed offsets. It was tested on **one machine**: i5-13450HX (Raptor Lake UHD, device 0xA78B), **macOS 26.7.3 (25G342)**. Every patch site is checked byte for byte first, but a mismatch still leaves the driver in firmware mode without a usable GuC, which panics at boot. Keep a rescue USB at hand. To go back, add `-disablegfxfirmware` to the boot-args (XeGuC then stays off by itself).
@@ -47,7 +47,7 @@ None are needed. Switches:
 | `-xegucoff` | XeGuC does not start; also add `-disablegfxfirmware`, or the driver tries Apple's GuC 33 and panics |
 | `-xeguc-noslpc` | GPU frequency by the driver instead of the GuC |
 | `-xeguc-nogucrc` | RC6 by the driver instead of the GuC |
-| `-xeguc-nopg` | render power gating off |
+| `-xeguc-nopg` | no power gating write (`0xA210` stays as the driver left it, 0 here) |
 | `-xeguc-ccs` | **debug only, do not use:** keeps Apple's compute engine (CCS) on. XeGuC submits only RCS, VCS, VECS and BCS to the GuC; the first compute job on the CCS panics at login ("classe invalida"). By default the CCS is off: on Gen12 (Xe-LP) it is a second context of the render engine, and RCS + CCS hang together |
 | `-xeguc-finwait` | wait (up to 500 µs) for the previous render context to close before a new submission |
 | `-xegucnochk` | no panic with the state of each part when firmware mode did not arm |
