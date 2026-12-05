@@ -48,7 +48,7 @@ Nenhum é necessário. Interruptores:
 | `-xeguc-noslpc` | frequência da GPU pelo driver em vez do GuC |
 | `-xeguc-nogucrc` | RC6 pelo driver em vez do GuC |
 | `-xeguc-nopg` | sem power gating do render |
-| `-xeguc-ccs` | mantém o motor de computação (CCS) ligado; por padrão fica desligado, porque RCS + CCS travam juntos no Gen12 |
+| `-xeguc-ccs` | **só para depuração, não use:** mantém o motor de computação (CCS) da Apple ligado. O XeGuC só envia RCS, VCS, VECS e BCS ao GuC; o primeiro trabalho de compute no CCS dá panic ao entrar na sessão ("classe invalida"). Por padrão o CCS fica desligado: no Gen12 (Xe-LP) ele é um segundo contexto do motor de render, e RCS + CCS travam juntos |
 | `-xeguc-finwait` | espera (até 500 µs) o contexto anterior do render fechar antes de um novo envio |
 | `-xegucnochk` | sem o panic com o estado de cada peça quando o modo firmware não armou |
 

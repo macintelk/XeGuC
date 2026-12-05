@@ -48,7 +48,7 @@ None are needed. Switches:
 | `-xeguc-noslpc` | GPU frequency by the driver instead of the GuC |
 | `-xeguc-nogucrc` | RC6 by the driver instead of the GuC |
 | `-xeguc-nopg` | render power gating off |
-| `-xeguc-ccs` | keep the compute engine (CCS) on; by default it is off, because RCS + CCS hang together on Gen12 |
+| `-xeguc-ccs` | **debug only, do not use:** keeps Apple's compute engine (CCS) on. XeGuC submits only RCS, VCS, VECS and BCS to the GuC; the first compute job on the CCS panics at login ("classe invalida"). By default the CCS is off: on Gen12 (Xe-LP) it is a second context of the render engine, and RCS + CCS hang together |
 | `-xeguc-finwait` | wait (up to 500 µs) for the previous render context to close before a new submission |
 | `-xegucnochk` | no panic with the state of each part when firmware mode did not arm |
 
