@@ -6,7 +6,7 @@
 set -euo pipefail
 S=$(cd "$(dirname "$0")" && pwd); OUT=${1:-$S/build}
 case "$OUT" in /*) ;; *) OUT=$PWD/$OUT;; esac
-DEPS=${DEPS:?set DEPS to the folder with MacKernelSDK and Lilu.kext}
+DEPS="/Users/mr/XeGuC"
 SDK=$DEPS/MacKernelSDK; LILU=$DEPS/Lilu.kext/Contents/Resources
 [ -d "$SDK" ] && [ -d "$LILU" ] || { echo "missing $SDK or $LILU"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
