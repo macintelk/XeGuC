@@ -18,6 +18,7 @@
 #include <kern/thread_call.h>
 #include "kern_guc70.hpp"
 #include "kern_v8h_fast.hpp"
+#include "kern_e7_recovery_policy.hpp"
 
 #define kextIntelTGL xegucTgl
 // Defaults (no boot-args needed). These old fork names are treated as set; each has an off switch:
@@ -36,6 +37,7 @@ static bool xgArg(const char *name) {
 		if (!strcmp(name, d.arg)) return !d.off || !checkKernelArgument(d.off) || checkKernelArgument(name);
 	return checkKernelArgument(name);
 }
+// Calls with the default names above use xgArg() directly, so it is clear they are on by default.
 #define checkKernelArgument xgArg
 // Estado do lote de contexto do WEX (so aparece nos relatorios daqui; o WEX tem o seu).
 static bool g15Guc70On {};
@@ -112,7 +114,7 @@ static void g15GucBootSanitize(IOPCIDevice *pci) {
  if(checkKernelArgument("-wex-g15-sched4-bootpanic"))
   panic("G15 GuC no boot: estado %u c000=%08x (ukernel %02x) c340=%08x c050=%08x irq=%08x rcs=%x bcs=%x | gdrst=%08x c000 depois=%08x fw=%u",
    rec[0],rec[1],(rec[1]>>8)&0xFF,rec[2],rec[3],rec[4],rec[5],rec[6],rec[7],rec[8],rec[9]);
- if(checkKernelArgument("-wex-g15-sched4") && !checkKernelArgument("-disablegfxfirmware"))IOSleep(4000); // tempo da foto
+ if(xgArg("-wex-g15-sched4") && !checkKernelArgument("-disablegfxfirmware"))IOSleep(4000); // tempo da foto
 }
 
 // G15 (28/11, docs/GUC-APPLE.md): diagnostico do escalonador 4. O IGHardwareGuC::loadGuCBinary panica sozinho
@@ -343,6 +345,9 @@ static void g15V8Skip(struct G15E4Ctx *e,uint32_t h,uint32_t t);
 static uint32_t g15V8HSt[8] {};   // 0 retidos, 1 trechos apensados, 2 soltos pela bomba, 3 soltar-todos, 4 esperas rebaixadas, 5 retidos agora, 6 max, 7 tabela cheia
 // 0 self-bypass try, 1 self-coalesce pump, 2 irq wakes, 3 timer wakes, 4 ownSent recorded, 5 reserved, 6 parse-fail clears, 7 fastOn
 static uint32_t g15V8hFastSt[8] {};
+// 0 enabled, 1 HEAD==TAIL matched, 2 stamps completed on hard-discard, 3 banned-guilty hard-discarded
+static uint32_t g15E7HtFixSt[4] {};
+static bool g15E7HtFixOn() {static int v=-1;if(v<0){v=checkKernelArgument("-xeguc-no-e7htfix")?0:1;g15E7HtFixSt[0]=static_cast<uint32_t>(v);}return v!=0;}
 static bool g15V8hOn();
 static bool g15V8hHeld(const struct G15E4Ctx *e);
 static uint32_t g15V8hEnd(const struct G15E4Ctx *e);
@@ -416,7 +421,7 @@ static void g15TraceFreeze() {
 // 4 resp max, 5 resp ignore_eff, 6 resp min, 7 erros, 8 RP0 MHz, 9 RPn MHz, 10 task status, 11 task freq (8 bits: max
 // unslice, min unslice, max slice, min slice, x 50/3 MHz), 12 PMINTRMSK antes, 13 PMINTRMSK ultimo, 14 rearmes, 15 size lido.
 static int g15SlpcOn=-1;
-static bool g15Slpc() {if(g15SlpcOn<0)g15SlpcOn=checkKernelArgument("-wex-g15-guc70-slpc")?1:0;return g15SlpcOn;}
+static bool g15Slpc() {if(g15SlpcOn<0)g15SlpcOn=xgArg("-wex-g15-guc70-slpc")?1:0;return g15SlpcOn;}
 static volatile uint32_t *g15SlpcVa {}; static uint32_t g15SlpcG {};
 static uint32_t g15SlpcSt[16] {};
 // GuCRC (04/12, docs/GUC70-SLPC.md "Passo seguinte"): -wex-g15-guc70-gucrc (so junto com -wex-g15-guc70-slpc) passa a
@@ -427,7 +432,7 @@ static uint32_t g15SlpcSt[16] {};
 // PG_ENABLE 0xA210 nao muda. g15GucRcSt: 0 subidas, 1 resp 0x3004, 2 A090 antes, 3 A090 depois, 4 regravacoes vistas,
 // 5 ultimo valor regravado, 6 conferencias, 7 A090 na ultima conferencia.
 static int g15GucRcOn=-1;
-static bool g15GucRc() {if(g15GucRcOn<0)g15GucRcOn=g15Slpc() && checkKernelArgument("-wex-g15-guc70-gucrc")?1:0;return g15GucRcOn;}
+static bool g15GucRc() {if(g15GucRcOn<0)g15GucRcOn=g15Slpc() && xgArg("-wex-g15-guc70-gucrc")?1:0;return g15GucRcOn;}
 static uint32_t g15GucRcSt[8] {};
 // Teto de 1200 MHz (04/12): PG_ENABLE 0xA210 = 0 no macOS (render, media e VDBOX sempre ligados) e 0x0007FFFF no
 // Windows (com PG_HYST de media 0xA0C4 = 0x19). Suspeita: o pcode conta as unidades ligadas na estimativa de IccMax da
@@ -437,7 +442,7 @@ static uint32_t g15GucRcSt[8] {};
 // 04/12 B3/B4: com 0x7FFFF (render tambem) 1 ENGINE_FAILURE no RCS em 30 min (recuperado); com 0x7FFFE (render sempre
 // ligado) 0 em 30 min e a GT a 1450 do mesmo jeito (o teto vinha do PG de media/VDBOX). -wex-g15-pg grava 0x7FFFE.
 static int g15PgWant=-2; static uint32_t g15PgSt[5] {};
-static int g15PgGet() {if(g15PgWant==-2)g15PgWant=checkKernelArgument("-wex-g15-pg")?0x7FFFE:-1;return g15PgWant;}
+static int g15PgGet() {if(g15PgWant==-2)g15PgWant=xgArg("-wex-g15-pg")?0x7FFFE:-1;return g15PgWant;}
 static int g15PgSysctl SYSCTL_HANDLER_ARGS {
  (void)arg1;(void)arg2; int v=g15PgGet(); const int e=sysctl_handle_int(oidp,&v,0,req);
  if(e || !req->newptr)return e;
@@ -1287,7 +1292,7 @@ static void g15SbaFix(const G15E4Ctx *e,uint32_t from,uint32_t to) {
 // g15FinN: 0 envios checados, 1 esperaram, 2 estouraram 500 us, 3 maior espera (us), 4 soma (us).
 static int g15FinOn=-1; static uint32_t g15FinN[6] {};
 static void g15FinWait(const G15E4Ctx *e) {
- if(g15FinOn<0)g15FinOn=checkKernelArgument("-wex-g15-guc70-nofinwait")?0:1;
+ if(g15FinOn<0)g15FinOn=xgArg("-wex-g15-guc70-nofinwait")?0:1;
  if(!g15FinOn || e->cls!=0)return;
  auto m=g15HangMmio; if(!m)return;
  auto r=[&](uint32_t o){return *reinterpret_cast<volatile uint32_t *>(m+o);};
@@ -2020,6 +2025,30 @@ static void g15E6Tick(volatile uint8_t *m) {
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70E6",g15E6,sizeof(g15E6));
 }
 static void g15E4Census();   // v8h5
+// v9 (08/12, WhateverXe#294, moliyu): o 0xC000 (GUC_STATUS) fica no dominio FORCEWAKE_GT; lido sem forcewake ele pode
+// pegar a transicao do GuC RC6 (ex.: 0x800101ec / 0x800301ec, UKERNEL 0x01) e o vigia panicava com a GT sadia (panic
+// de 08/12 11:13: 1a leitura 0x800101ec, a seguinte ja 0x8005f0ec). Se a leitura crua nao der READY, confirma com
+// forcewake GT num bit proprio (8) e ate 20 ms antes de agir. Conta [transitorios, confirmados] em G15GucC000Fix.
+// -xeguc-no-c000fix volta ao comportamento antigo.
+static uint32_t g15GsFix[2] {};
+static uint32_t g15GsConfirm(uint32_t raw,bool stopOnBusy) {
+ auto m=g15HangMmio;
+ if(!m || !raw || raw==0xFFFFFFFFU || ((raw>>8)&0xFF)==0xF0)return raw;
+ static int off=-1; if(off<0)off=checkKernelArgument("-xeguc-no-c000fix")?1:0;
+ if(off)return raw;
+ auto r=[&](uint32_t a){return *reinterpret_cast<volatile uint32_t *>(m+a);};
+ *reinterpret_cast<volatile uint32_t *>(m+0xA188)=0x01000100U;
+ for(int i=0;i<500 && !(r(0x130044)&0x100);++i)IODelay(10);
+ uint32_t gs=r(0xC000);
+ for(int us=0;us<20000 && ((gs>>8)&0xFF)!=0xF0;us+=100) {
+  if(stopOnBusy && (g15E7Busy || g15E7Dead))break;
+  IODelay(100); gs=r(0xC000);
+ }
+ *reinterpret_cast<volatile uint32_t *>(m+0xA188)=0x01000000U;
+ ++g15GsFix[((gs>>8)&0xFF)==0xF0?0:1];
+ IORegistryEntry::getRegistryRoot()->setProperty("G15GucC000Fix",g15GsFix,sizeof(g15GsFix));
+ return gs;
+}
 static bool g15E4Tick() {
  auto &s=g15E4St; ++s[16];
  auto m=g15HangMmio;
@@ -2044,6 +2073,8 @@ static bool g15E4Tick() {
   IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70Capture",cap,32+g15CapLen);}
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70V8h",g15V8HSt,sizeof(g15V8HSt));
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70V8hFast",g15V8hFastSt,sizeof(g15V8hFastSt));
+ g15E7HtFixOn();
+ IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70E7HtFix",g15E7HtFixSt,sizeof(g15E7HtFixSt));
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70Rps",g15E6Rps,sizeof(g15E6Rps));
  if(g15Slpc())IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70Slpc",g15SlpcSt,sizeof(g15SlpcSt));
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70Cls",g15E8Cls,sizeof(g15E8Cls));
@@ -2085,8 +2116,16 @@ static bool g15E4Tick() {
   // etapa 7: reset/falha de motor viram recuperacao; so crash/excecao do GuC (0x8004/0x8005) panicam
   if(g15E7HangPanic() ? (e[3] || e[4] || e[9]) : g15E7[30]!=0)
    g15E4Panic("vigia: G2H de reset/falha de motor/crash (reset, engfail, crash)",e[3],e[4],g15E7HangPanic()?e[9]:g15E7[30]);
-  const uint32_t gs=r(0xC000);
-  if(!g15E7Busy && !g15E7Dead && gs && gs!=0xFFFFFFFFU && ((gs>>8)&0xFF)!=0xF0)g15E4Panic("vigia: GuC saiu do READY (c000)",gs,0,0);
+  const uint32_t gs0=r(0xC000);
+  if(!g15E7Busy && !g15E7Dead && gs0 && gs0!=0xFFFFFFFFU && ((gs0>>8)&0xFF)!=0xF0) {
+   const uint32_t gs=g15GsConfirm(gs0,true);
+   if(!g15E7Busy && !g15E7Dead && gs && gs!=0xFFFFFFFFU && ((gs>>8)&0xFF)!=0xF0) {
+    // confirmado com forcewake: recuperacao completa (limitada pelo fusivel de 10 em 60 s); panic so com -hangpanic
+    // ou com -xeguc-no-c000fix (comportamento antigo)
+    if(g15E7HangPanic() || checkKernelArgument("-xeguc-no-c000fix"))g15E4Panic("vigia: GuC saiu do READY (c000; crua, confirmada)",gs0,gs,0);
+    g15E7Dead=1; __atomic_or_fetch(&g15E7Want,0x10U,__ATOMIC_RELAXED); g15E7Kick(0,7);
+   }
+  }
   if(auto c=g15Guc70CtbVa;c && !g15E7Busy){g15Clf(c);g15Clf(c+0x800/4);__asm__ volatile("mfence":::"memory");
    if(c[2] || c[0x202])g15E4Panic("vigia: status de CTB com erro (H2G, G2H)",c[2],c[0x202],0);}
  }
@@ -2458,7 +2497,12 @@ __attribute__((noinline)) static void g15Sched4Trace(KernelPatcher &patcher,size
  g15TrFill(wraps,typename g15TrMake<g15TrCount>::type{});
  uint32_t ok=0;
  const size_t from=fb?g15TrAccelCount:0, to=fb?g15TrCount:g15TrAccelCount;
+ // 07/12 (WhateverXe#294): cada etapa e um trampolim dos 4 KB de memoria executavel temporaria do Lilu, compartilhados
+ // por todos os plugins (AppleALC, ganchos tardios de outras kexts ficavam sem espaco). Sem -xeguc-trace so entram as
+ // etapas com funcao: 8 (loadGuCBinary: confere o READY) e 10 (createUkContext: WAs de motor do G15GtWa).
+ const bool trace=checkKernelArgument("-xeguc-trace");
  for(size_t i=from;i<to;++i) {
+  if(!trace && i!=8 && i!=10)continue;
   if(i==9 && g15Guc70E3)continue;   // etapa 3: registerCommandTransportBuffers trocado por patch na entrada
   KernelPatcher::RouteRequest req(g15TrNames[i],wraps[i],g15TrOrg[i]);
   if(patcher.routeMultiple(index,&req,1,address,size))++ok;
@@ -2514,7 +2558,7 @@ __attribute__((noinline)) static const char *g15Guc35Swap(KernelPatcher &patcher
 #define G15_HAVE_GUC70 1
 #endif
 __attribute__((noinline)) static const char *g15Guc70Swap(KernelPatcher &patcher,mach_vm_address_t address,size_t size) {
- if(checkKernelArgument("-wex-g15-guc70-extfw")) {   // 9B.3: o XeGuC troca o firmware depois; aqui so o modo 70
+ if(xgArg("-wex-g15-guc70-extfw")) {   // 9B.3: o XeGuC troca o firmware depois; aqui so o modo 70
   if(size<0xE0400+0x66300)return "ExtSize";
   g15Guc70AppleBlob=reinterpret_cast<const uint8_t *>(address+0xE0400);
   g15Guc70Ext=true; g15Guc70On=true;
@@ -3884,11 +3928,11 @@ static bool g15E7Full() {
  static const uint32_t eb[4] {0x2000,0x22000,0x1C0000,0x1C8000};
  static const uint8_t engCls[4] {0,3,1,2};   // motor -> classe GuC
  const bool on[4] {true,true,(vd&1)!=0,(ve&1)!=0};
- uint32_t head[4] {}, tail[4] {}, ccid[4] {};
+ uint32_t head[4] {}, tail[4] {}, ccid[4] {}, rctl[4] {}, rstctl[4] {};
  // v2: o contexto no motor pelo RING_START (base+0x38) = CTX_RING_START da imagem (+0x1024); no modo GuC o CCID nao tem a
  // LRCA (R1 15:52: 0x80)
- for(int i=0;i<4;++i)if(on[i]){head[i]=r(eb[i]+0x34)&0x1FFFFC;tail[i]=r(eb[i]+0x30)&0x1FFFF8;ccid[i]=r(eb[i]+0x38)&~0xFFFU;}
- g15E7[22]=r(0x20D0);
+ for(int i=0;i<4;++i)if(on[i]){head[i]=r(eb[i]+0x34)&0x1FFFFC;tail[i]=r(eb[i]+0x30)&0x1FFFF8;ccid[i]=r(eb[i]+0x38)&~0xFFFU;rctl[i]=r(eb[i]+0x3C);rstctl[i]=r(eb[i]+0xD0);}
+ g15E7[22]=rstctl[0];
  g15HrSnap(r,ccid);   // v8h9
  if(!checkKernelArgument("-wex-g15-guc70-nosemw"))for(int i=0;i<2;++i)g15SemWSnap(i,eb[i],head[i],ccid,r);
  uint32_t n=0;
@@ -3932,16 +3976,21 @@ static bool g15E7Full() {
   ok=g15Ct70Up();
  }
  if(ok) {
+  const bool htFix=g15E7HtFixOn();
   const uint32_t want=__atomic_exchange_n(&g15E7Want,0,__ATOMIC_RELAXED);
-  uint32_t hung=want&0xF;
-  if(want&0x10)for(int i=0;i<4;++i)if(on[i] && head[i]!=tail[i])hung|=1U<<i;
+  XEGUCE7Recovery::EngineSnap esnap[4] {};
+  uint32_t hung=0;
+  for(int i=0;i<4;++i) {
+   esnap[i]={on[i],head[i],tail[i],ccid[i],rctl[i],rstctl[i],(idleMiss&(1U<<i))!=0};
+   if(XEGUCE7Recovery::isEngineHung(htFix,esnap[i],(want&(1U<<i))!=0,(want&0x10U)!=0))hung|=1U<<i;
+  }
   static uint32_t catSeen=0; const uint32_t catN=g15E7CatN;
   uint32_t cat[4] {}, nc=0; for(uint32_t k=catSeen;k!=catN && nc<4;++k)cat[nc++]=g15E7Cat[k%4]; catSeen=catN;
   uint32_t ng=0;
   for(uint32_t i=0;i<g15E4TabN;++i) {
    auto &e=g15E4Tab[i]; g15E7G[i]=0; if(!e.st)continue;
    int eng=-1;
-   if(e.cpu){g15E7Flush(e.cpu+0x1000/4,0x40);for(int j=0;j<4;++j)if(on[j] && ccid[j] && head[j]!=tail[j] && (e.cpu[0x1024/4]&~0xFFFU)==ccid[j])eng=j;}
+   if(e.cpu){g15E7Flush(e.cpu+0x1000/4,0x40);for(int j=0;j<4;++j)if(XEGUCE7Recovery::hasActiveHangContext(htFix,esnap[j],(want&(1U<<j))!=0,(hung&(1U<<j))!=0) && (e.cpu[0x1024/4]&~0xFFFU)==ccid[j])eng=j;}
    bool g=false; for(uint32_t k=0;k<nc;++k)if(cat[k]==e.id){g=true;g15E8[29]=e.id;g15E8[30]=e.pid;}   // e8 v3: dono do CAT
    if(eng>=0 && (hung&(1U<<eng)))g=true;
    g15E7G[i]=static_cast<uint8_t>((g?1:0)|(eng>=0?2+(eng<<2):0)); if(g)++ng;
@@ -3975,19 +4024,56 @@ static bool g15E7Full() {
   }
   (void)engCls;
   if(g15SLOn())g15SLAdd(9,0xFF,0,0,0,0,0);   // v8d: recuperacao completa
-  g15V8RebaseAll();   // v8b
+  // Phase 1: reset/scrub/discard each context LRC before rebasing waiters so discarded stamps are reflected immediately.
   for(uint32_t i=0;i<g15E4TabN;++i) {
    auto &e=g15E4Tab[i]; if(!e.st)continue;
    e.st=5; XEGUCV8HFast::clearOwnSent(e.ownIdx,e.ownSent); if(!e.cpu)continue;
    const bool g=g15E7G[i]&1, run=g15E7G[i]&2; const int eng=(g15E7G[i]>>2)&3;
    g15E7Flush(e.cpu+0x1000/4,0x40);
-   if(!g15E7Alive(&e)){g15E7Fix(&e,0,false);continue;}   // v4: contexto morrendo nao volta ao GuC (trabalho descartado)
-   const bool ban=g15E8IsBanned(&e);
-   if(ban && !g15V8()){g15E8Discard(&e);continue;}       // etapa 8: tarefa banida nao volta (st 5: nada vai ao GuC)
-   const uint32_t h=run?head[eng]:e.cpu[0x1014/4];
-   if(g || run)g15E7Fix(&e,h,g);
-   if(ban){g15V8Skip(&e,h,e.cpu[0x101C/4]);++g15V8C[7];}   // v8: banido volta como NOP + stamps
-   if((h&0x1FFFFC)==(e.cpu[0x101C/4]&0x1FFFF8))continue;   // sem trabalho: registra no proximo envio
+   const bool alive=g15E7Alive(&e);
+   const bool ban=alive && g15E8IsBanned(&e);
+   const bool hwHt=run && head[eng]==tail[eng];
+   const auto act=XEGUCE7Recovery::chooseResetAction(htFix,alive,g,run,hwHt,ban,g15V8());
+   switch(act) {
+    case XEGUCE7Recovery::ContextAction::SkipNotAlive:
+     g15E7Fix(&e,0,false);
+     break;
+    case XEGUCE7Recovery::ContextAction::BanLegacyDiscard:
+     g15E8Discard(&e);
+     break;
+    case XEGUCE7Recovery::ContextAction::HardDiscardBannedGuilty:
+     ++g15E7HtFixSt[3];
+     if(!g15E8Off() && g15E8Pending(&e) && g15E8Complete(&e))++g15E7HtFixSt[2];
+     g15E7Flush(e.cpu+0x1000/4,0x40);
+     g15E7Fix(&e,e.cpu[0x101C/4],true);
+     e.sh=1;
+     break;
+    case XEGUCE7Recovery::ContextAction::HardDiscardHeadEqTail:
+     ++g15E7HtFixSt[1];
+     if(!g15E8Off() && g15E8Pending(&e) && g15E8Complete(&e))++g15E7HtFixSt[2];
+     g15E7Flush(e.cpu+0x1000/4,0x40);
+     g15E7Fix(&e,e.cpu[0x101C/4],true);
+     e.sh=1;
+     break;
+    case XEGUCE7Recovery::ContextAction::BanSkipRequeue: {
+     const uint32_t h=run?head[eng]:e.cpu[0x1014/4];
+     if(g || run)g15E7Fix(&e,h,g);
+     g15V8Skip(&e,h,e.cpu[0x101C/4]);++g15V8C[7];
+     break;
+    }
+    case XEGUCE7Recovery::ContextAction::NormalRequeue: {
+     const uint32_t h=run?head[eng]:e.cpu[0x1014/4];
+     if(g || run)g15E7Fix(&e,h,g);
+     break;
+    }
+   }
+  }
+  // Phase 2: rebase remaining waiters using post-Phase-1 slots and pending LRC rings.
+  g15V8RebaseAll();   // v8b
+  // Phase 3: re-register and re-enable only alive contexts that still have pending work.
+  for(uint32_t i=0;i<g15E4TabN;++i) {
+   auto &e=g15E4Tab[i]; if(!e.st || !e.cpu || !g15E7Alive(&e))continue;
+   if(!g15E8Pending(&e))continue;   // sem trabalho: registra no proximo envio
    const uint32_t reg[12] {0x4502,1,e.id,e.cls,1,0,0,0,0,0,g15HwLrca(e.d0),0};
    g15E4Send(reg,12);
    uint32_t pol[10] {0x100B,e.id,(0x2003U<<16)|1,2,(0x2001U<<16)|1,g15E6Pol(0),(0x2002U<<16)|1,g15E6Pol(1),(0x2005U<<16)|1,0};
@@ -4118,7 +4204,7 @@ static void g15E7Fire(thread_call_param_t,thread_call_param_t) {
  static uint32_t catDone=0;
  uint64_t now=0; absolutetime_to_nanoseconds(mach_absolute_time(),&now);
  if(g15E8WakeCheck && g15HangMmio) {   // etapa 8 v4: GuC sem READY 3 s depois do despertar -> recuperacao completa
-  g15E8WakeCheck=0; const uint32_t c=*reinterpret_cast<volatile uint32_t *>(g15HangMmio+0xC000); g15E8[18]=c;
+  g15E8WakeCheck=0; const uint32_t c=g15GsConfirm(*reinterpret_cast<volatile uint32_t *>(g15HangMmio+0xC000),false); g15E8[18]=c;
   if(((c>>8)&0xFF)!=0xF0){++g15E8[38];g15E7Dead=1;__atomic_or_fetch(&g15E7Want,0x10U,__ATOMIC_RELAXED);g15E7Trig=7;}
  }
  const bool catPend=g15E7CatN!=catDone;
@@ -4174,6 +4260,7 @@ static void g15E7Fire(thread_call_param_t,thread_call_param_t) {
  if(g15HrN){IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70HangPp",g15HrP,sizeof(g15HrP));}   // v8h25
  if(g15HrN){IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70HangBb",g15HrB,sizeof(g15HrB));IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70HangBbH",g15HrBh,sizeof(g15HrBh));}   // v8h12
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70E7",g15E7,sizeof(g15E7));
+ IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70E7HtFix",g15E7HtFixSt,sizeof(g15E7HtFixSt));
  IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70E8",g15E8,sizeof(g15E8));IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70V8",g15V8C,sizeof(g15V8C));
 }
 
@@ -4346,7 +4433,7 @@ static uint64_t g15AdsWrap(void *guc) {
 }
 
 __attribute__((noinline)) static void g15Sched4Diag(KernelPatcher &patcher,size_t index,mach_vm_address_t address,size_t size) {
- if(!checkKernelArgument("-wex-g15-sched4") || checkKernelArgument("-disablegfxfirmware"))return;
+ if(!xgArg("-wex-g15-sched4") || checkKernelArgument("-disablegfxfirmware"))return;
  const char *state="SymbolMismatch";
  const auto fn=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN13IGHardwareGuC13loadGuCBinaryEv",address,size);
  patcher.clearError();
@@ -4363,7 +4450,7 @@ __attribute__((noinline)) static void g15Sched4Diag(KernelPatcher &patcher,size_
  }
  IORegistryEntry::getRegistryRoot()->setProperty("G15Sched4Diag",state);
  SYSLOG("igfx","G15 sched4 diag v2: %s",state);
- if(checkKernelArgument("-wex-g15-guc70")) {
+ if(xgArg("-wex-g15-guc70")) {
   // etapa 1 do GuC 70: troca pelo 70, ADS/parametros 70 no g15AdsWrap e panic de diagnostico logo depois do READY
   g15SmbWithOptions=reinterpret_cast<decltype(g15SmbWithOptions)>(patcher.solveSymbol<mach_vm_address_t>(index,
    "__ZN20IGSharedMappedBuffer11withOptionsEP11IGAccelTaskmjj",address,size));patcher.clearError();
@@ -4429,7 +4516,7 @@ __attribute__((noinline)) static void g15Sched4Diag(KernelPatcher &patcher,size_
  } else {
   IORegistryEntry::getRegistryRoot()->setProperty("G15Guc70SigPatch","Off");
  }
- if(checkKernelArgument("-wex-g15-noccs")) {
+ if(xgArg("-wex-g15-noccs")) {
   static const uint8_t f[]="EnableMultiContext",r[]="EnableMultiContexX";
   auto site=reinterpret_cast<uint8_t *>(address+0x94AC6);
   bool ok=size>0x94AC6+sizeof(f) && !memcmp(site,f,sizeof(f));
